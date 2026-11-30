@@ -3,9 +3,13 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '1.6.1';
+  const APP_VERSION = '1.7.0';
   const STORE_KEY = 'qch.v1';
   const TIMERS_KEY = 'qch.timers';
+  const CATEGORIES = [
+    { k: 'Entrantes', ic: '🫒' }, { k: 'Primeros', ic: '🍝' }, { k: 'Segundos', ic: '🍗' },
+    { k: 'Postres y helados', ic: '🍰' }, { k: 'Pan y masas', ic: '🥖' }, { k: 'Salsas y bases', ic: '🥫' }, { k: 'Otros', ic: '🍽️' }
+  ];
   const DEFAULT_TAGS = ['Primeros y segundos', 'Pan, masas y repostería', 'Postres y helados', 'Rápidas y entre semana'];
   const UTENSIL_TYPES = ['Thermomix', 'Olla', 'Olla a presión', 'Horno', 'Airfryer', 'Sartén', 'Otro'];
   /* Pictogramas propios (dibujados para esta app, no son los oficiales de Thermomix).
@@ -135,7 +139,7 @@
     catch (e) { storageOk = false; toast('No he podido guardar en el móvil'); }
   }
 
-  const ui = { q: '', tag: '', equip: '', weekOffset: 0, servings: {}, draft: null, picker: null, confirm: null };
+  const ui = { q: '', cat: '', fav: false, never: false, tag: '', equip: '', weekOffset: 0, servings: {}, draft: null, picker: null, confirm: null };
 
   const getRecipe = (id) => state.recipes.find((r) => r.id === id);
   const sortedRecipes = () => state.recipes.slice().sort((a, b) => a.name.localeCompare(b.name, 'es'));
@@ -229,6 +233,7 @@
       equipment: Array.isArray(r.equipment) ? r.equipment.map(String).filter(Boolean) : [],
       ingredients: (Array.isArray(r.ingredients) ? r.ingredients : []).map((i) => (typeof i === 'string' ? parseIng(i) : { qty: i.qty == null || i.qty === '' ? null : Number(i.qty), unit: i.unit || '', name: String(i.name || '') })).filter((i) => i && i.name),
       steps: (Array.isArray(r.steps) ? r.steps : []).map(normStep).filter((s) => s.text),
+      category: CATEGORIES.some((c) => c.k === r.category) ? r.category : '',
       notes: r.notes ? String(r.notes) : '',
       rating: Number(r.rating) >= 1 && Number(r.rating) <= 5 ? Math.round(Number(r.rating)) : 0,
       lastCooked: r.lastCooked ? String(r.lastCooked) : null,
@@ -383,39 +388,55 @@
   }
 
   /* ---------- vistas: recetas ---------- */
-  function allTags() {
-    const set = new Set(DEFAULT_TAGS);
-    state.recipes.forEach((r) => r.tags.forEach((t) => set.add(t)));
-    return Array.from(set);
+  function recipeCategory(r) {
+    if (r.category) return r.category;
+    const t = norm(r.name + ' ' + r.tags.join(' '));
+    if (/\bpan\b|masa madre|pizza|pan,/.test(t)) return 'Pan y masas';
+    if (/postre|helado|tarta|gelato|flan|bizcocho|galleta|natilla|mousse|repostería|reposteria/.test(t)) return 'Postres y helados';
+    if (/salsa|bolonesa|sofrito|\bcaldo\b|vinagreta/.test(t)) return 'Salsas y bases';
+    if (/hummus|entrante|croqueta|guacamole|pate|tosta|aperitivo|tapa\b/.test(t)) return 'Entrantes';
+    if (/cerdo|pollo|ternera|carne|pulled|merluza|salmon|bacalao|pescado|hamburguesa|cordero|lomo|costilla|albondiga|pavo|dorada|lubina/.test(t) && !/arroz|pasta|noodle|fideo|crema|sopa/.test(t)) return 'Segundos';
+    if (/crema|sopa|ensalada|arroz|pasta|lenteja|garbanzo|noodle|fideo|verdura|tortilla|revuelto|risotto|macarron|espagueti|puchero|potaje/.test(t)) return 'Primeros';
+    return 'Otros';
   }
-  function allEquip() {
-    const set = new Set();
-    state.recipes.forEach((r) => r.equipment.forEach((e) => set.add(e)));
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
-  }
+  const hasRecipeFilters = () => !!(ui.cat || ui.q.trim() || ui.tag || ui.equip || ui.fav || ui.never);
   function filteredRecipes() {
     const words = norm(ui.q).split(/\s+/).filter(Boolean);
     return sortedRecipes().filter((r) => {
+      if (ui.cat && ui.cat !== 'all' && recipeCategory(r) !== ui.cat) return false;
       if (ui.tag && !r.tags.includes(ui.tag)) return false;
       if (ui.equip && !r.equipment.includes(ui.equip)) return false;
+      if (ui.fav && r.rating < 4) return false;
+      if (ui.never && r.lastCooked) return false;
       if (!words.length) return true;
       const hay = norm([r.name, r.tags.join(' '), r.equipment.join(' '), r.ingredients.map((i) => i.name).join(' ')].join(' '));
       return words.every((w) => hay.includes(w));
     });
   }
   function stars(n) { return n ? `<span class="stars" aria-label="${n} de 5">${'★'.repeat(n)}${'☆'.repeat(5 - n)}</span>` : ''; }
-  function recipeListHtml() {
-    const list = filteredRecipes();
-    if (!state.recipes.length) return emptyState('📖', 'Aún no tienes recetas guardadas.', '<a class="btn" href="#editar/nuevo">Crear una receta</a>');
-    if (!list.length) return emptyState('🔎', 'No hay recetas con esos filtros.');
+  function recipeCardsHtml(list) {
     return list.map((r) => `<a class="card recipe-item" href="#receta/${esc(r.id)}"><p class="title">${esc(r.name)}</p><div class="muted small">${[r.time, plural(r.servings, 'ración', 'raciones')].filter(Boolean).map(esc).join(' · ')}</div><div class="chips">${r.tags.map((t) => `<span class="chip static">${esc(t)}</span>`).join('')}${r.equipment.map((e) => `<span class="chip green static">${esc(e)}</span>`).join('')}</div><div class="row spread small"><span>${stars(r.rating)}</span><span class="muted">Última vez: ${fmtAgo(r.lastCooked)}</span></div></a>`).join('');
   }
+  function recipeAreaHtml() {
+    if (!state.recipes.length) return emptyState('📖', 'Aún no tienes recetas guardadas.', '<a class="btn" href="#editar/nuevo">Crear una receta</a>');
+    if (!hasRecipeFilters()) {
+      const counts = {}; state.recipes.forEach((r) => { const c = recipeCategory(r); counts[c] = (counts[c] || 0) + 1; });
+      return `<div class="cat-grid">${CATEGORIES.filter((c) => counts[c.k]).map((c) => `<button class="cat-tile" data-act="pickCat" data-v="${esc(c.k)}"><span class="ci">${c.ic}</span><strong>${esc(c.k)}</strong><span class="muted small">${plural(counts[c.k], 'receta', 'recetas')}</span></button>`).join('')}</div>
+        <button class="btn secondary block" data-act="pickCat" data-v="all" style="margin-top:.6rem">Ver todas (${state.recipes.length})</button>`;
+    }
+    const base = state.recipes.filter((r) => !ui.cat || ui.cat === 'all' || recipeCategory(r) === ui.cat);
+    const tags = Array.from(new Set(base.flatMap((r) => r.tags))).sort((a, b) => a.localeCompare(b, 'es'));
+    const equips = Array.from(new Set(base.flatMap((r) => r.equipment))).sort((a, b) => a.localeCompare(b, 'es'));
+    const chip = (on, act, v, label) => `<button class="chip ${on ? 'on' : ''}" data-act="${act}" ${v != null ? `data-v="${esc(v)}"` : ''}>${esc(label)}</button>`;
+    const catName = ui.cat && ui.cat !== 'all' ? ui.cat : (ui.cat === 'all' ? 'Todas las recetas' : 'Resultados');
+    const list = filteredRecipes();
+    return `<div class="row spread" style="margin:.4rem 0"><button class="btn small ghost" data-act="catClear">‹ Secciones</button><strong>${esc(catName)}</strong><span class="muted small">${list.length}</span></div>
+      <div class="chips" aria-label="Filtros">${chip(ui.fav, 'toggleFav', null, '★ 4 o más')}${chip(ui.never, 'toggleNever', null, 'Sin cocinar aún')}${tags.map((t) => chip(ui.tag === t, 'filterTag', t, t)).join('')}${equips.map((e) => chip(ui.equip === e, 'filterEquip', e, e)).join('')}</div>
+      ${list.length ? recipeCardsHtml(list) : emptyState('🔎', 'No hay recetas con esos filtros.')}`;
+  }
   function viewRecipes() {
-    const tags = allTags(), equips = allEquip();
     return `<div class="row"><input type="search" id="q" class="grow" placeholder="Buscar por nombre o ingrediente" aria-label="Buscar recetas" value="${esc(ui.q)}" data-input="search"><a class="btn small" href="#editar/nuevo">+ Nueva</a></div>
-      <div class="chips" aria-label="Filtrar por etiqueta">${tags.map((t) => `<button class="chip ${ui.tag === t ? 'on' : ''}" data-act="filterTag" data-v="${esc(t)}">${esc(t)}</button>`).join('')}</div>
-      ${equips.length ? `<div class="chips" aria-label="Filtrar por aparato">${equips.map((e) => `<button class="chip ${ui.equip === e ? 'on' : ''}" data-act="filterEquip" data-v="${esc(e)}">${esc(e)}</button>`).join('')}</div>` : ''}
-      <div id="recipeList">${recipeListHtml()}</div>`;
+      <div id="recipeArea">${recipeAreaHtml()}</div>`;
   }
 
   /* ---------- vistas: receta ---------- */
@@ -485,7 +506,7 @@
     return {
       id: r ? r.id : null,
       name: r ? r.name : '', servings: r ? r.servings : 2, time: r ? r.time : '', source: r ? r.source : '',
-      tags: r ? r.tags.join(', ') : '', equipment: r ? r.equipment.join(', ') : '',
+      category: r ? (r.category || '') : '', tags: r ? r.tags.join(', ') : '', equipment: r ? r.equipment.join(', ') : '',
       ingredients: r ? r.ingredients.map(ingToLine).join('\n') : '',
       steps: r ? r.steps.map((s) => ({ text: s.text, mode: (s.tm && s.tm.mode) || '', time: (s.tm && s.tm.time) || '', temp: (s.tm && s.tm.temp) || '', speed: (s.tm && s.tm.speed) || '', reverse: !!(s.tm && s.tm.reverse), timerMin: s.timer ? Math.round(s.timer.seconds / 60) : '', hint: s.hint || '' })) : [{ text: '', mode: '', time: '', temp: '', speed: '', reverse: false, timerMin: '', hint: '' }],
       notes: r ? r.notes : ''
@@ -509,6 +530,7 @@
       ${F('name', 'Nombre')}
       <div class="grid2"><div><label for="f-servings">Raciones</label><input type="number" id="f-servings" min="1" data-f="servings" value="${esc(d.servings)}"></div><div>${F('time', 'Tiempo total', 'placeholder="p. ej. 45 min"')}</div></div>
       ${F('source', 'Origen', 'placeholder="Propia, de quién, enlace…"')}
+      <label for="f-category">Sección</label><select id="f-category" data-f="category"><option value="">Automática (según el nombre)</option>${CATEGORIES.map((c) => `<option value="${esc(c.k)}" ${d.category === c.k ? 'selected' : ''}>${esc(c.k)}</option>`).join('')}</select>
       ${F('tags', 'Etiquetas (separadas por comas)', `placeholder="${esc(DEFAULT_TAGS[0])}"`)}
       ${F('equipment', 'Aparatos que usa (separados por comas)', 'placeholder="Thermomix, Horno"')}
       <label for="f-ingredients">Ingredientes (uno por línea: cantidad unidad nombre)</label>
@@ -528,7 +550,7 @@
   function draftToRecipe(d, base) {
     const splitList = (s) => String(s || '').split(',').map((x) => x.trim()).filter(Boolean);
     return normRecipe({
-      id: base ? base.id : undefined, name: d.name, servings: d.servings, time: d.time, source: d.source,
+      id: base ? base.id : undefined, category: d.category, name: d.name, servings: d.servings, time: d.time, source: d.source,
       tags: splitList(d.tags), equipment: splitList(d.equipment),
       ingredients: String(d.ingredients || '').split('\n').map((l) => parseIng(l)).filter(Boolean),
       steps: d.steps.map((s) => ({ text: s.text, tm: { mode: s.mode, time: s.time, temp: s.temp, speed: s.speed, reverse: s.reverse }, timer: s.timerMin ? Number(s.timerMin) * 60 : null, hint: s.hint })),
@@ -993,6 +1015,10 @@ Utensilios: ${ut || 'sin apuntar'}.`;
   /* ---------- acciones (delegación de eventos) ---------- */
   const actions = {
     back() { const { name, arg } = currentRoute(); go(name === 'estadisticas' || name === 'guia' ? '#cocina' : name === 'editar' && arg !== 'nuevo' ? `#receta/${arg}` : '#recetas'); },
+    pickCat(el) { ui.cat = el.dataset.v; ui.tag = ''; ui.equip = ''; ui.fav = false; ui.never = false; render(); },
+    catClear() { ui.cat = ''; ui.q = ''; ui.tag = ''; ui.equip = ''; ui.fav = false; ui.never = false; render(); },
+    toggleFav() { ui.fav = !ui.fav; render(); },
+    toggleNever() { ui.never = !ui.never; render(); },
     filterTag(el) { ui.tag = ui.tag === el.dataset.v ? '' : el.dataset.v; render(); },
     filterEquip(el) { ui.equip = ui.equip === el.dataset.v ? '' : el.dataset.v; render(); },
     servInc(el) { const r = getRecipe(el.dataset.id); ui.servings[r.id] = Math.min(60, currentServings(r) + 1); render(); },
@@ -1143,7 +1169,7 @@ Utensilios: ${ut || 'sin apuntar'}.`;
   });
   document.addEventListener('input', (e) => {
     const k = e.target.dataset && e.target.dataset.input;
-    if (k === 'search') { ui.q = e.target.value; const l = $('#recipeList'); if (l) l.innerHTML = recipeListHtml(); }
+    if (k === 'search') { ui.q = e.target.value; const l = $('#recipeArea'); if (l) l.innerHTML = recipeAreaHtml(); }
     else if (k === 'pickerSearch' && ui.picker) { ui.picker.q = e.target.value; const l = $('#pickList'); if (l) l.innerHTML = pickerHtml(); }
   });
   document.addEventListener('change', (e) => {
