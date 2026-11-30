@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '1.5.0';
+  const APP_VERSION = '1.5.1';
   const STORE_KEY = 'qch.v1';
   const TIMERS_KEY = 'qch.timers';
   const DEFAULT_TAGS = ['Primeros y segundos', 'Pan, masas y repostería', 'Postres y helados', 'Rápidas y entre semana'];
@@ -567,59 +567,39 @@
     const msg = over.length || low.length ? `<p class="small" style="margin:.5rem 0 0">⚠ Revisa: ${esc(over.concat(low).join('; '))}.</p>` : '<p class="muted small" style="margin:.5rem 0 0">✓ Semana variada.</p>';
     return `<div class="card"><strong>Variedad de la semana</strong><div class="chips">${chips}</div>${msg}</div>`;
   }
-  /* Generador sencillo de menú: rellena los huecos de la semana con tus recetas.
-     Comidas: sin repetir en ±2 semanas; lunes=miércoles y martes=jueves. Cenas: pueden repetirse.
-     Respeta los límites de variedad (pasta, arroz, fideos, patata). */
-  const isMainRecipe = (r) => !/postre|helado|repostería|masas|pan,/i.test((r.tags || []).join(' ')) && !/salsa|hummus/i.test(r.name);
-  const isLight = (r) => /crema|sopa|ensalada|tortilla|verdura/i.test(r.name);
-  const shuffle = (a) => { const b = a.slice(); for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
-  const entryKey = (e) => (e ? (e.recipeId ? 'r:' + e.recipeId : 't:' + norm(e.text || '')) : '');
-  function weekFamilyCounts(ws) {
-    const counts = {};
-    for (let i = 0; i < 7; i++) { const day = state.menu[dateKey(addDays(ws, i))] || {}; for (const sl of Object.keys(SLOT_LABELS)) slotFamilies(day[sl]).forEach((k) => { counts[k] = (counts[k] || 0) + 1; }); }
-    return counts;
+  /* Petición de menú para Claude: el menú lo prepara Claude en el chat y se importa aquí */
+  function menuRequestText(ws) {
+    const we = addDays(ws, 6), fmt = (d) => d.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' });
+    const past = [];
+    for (let off = -14; off <= -1; off++) { const k = dateKey(addDays(ws, off)), day = state.menu[k]; if (day && day.comida) { const e = day.comida; const r = e.recipeId && getRecipe(e.recipeId); past.push(`${k}: ${r ? r.name : e.text}`); } }
+    const rec = state.recipes.map((r) => `- ${r.name} (id: ${r.id})`).join('\n');
+    const ut = state.utensils.map((u) => u.name + (u.capacity ? ` (${String(u.capacity).replace('.', ',')} L)` : '')).join(', ');
+    return `Prepárame el menú de comida y cena de la semana del ${fmt(ws)} al ${fmt(we)} y devuélvemelo en JSON para importar en la app «¿Qué comemos hoy?».
+
+Reglas:
+- Somos 2 personas y comemos como 2,5 raciones. Mediterráneo, de temporada, de Mercadona o Carrefour. Sin cilantro ni casquería.
+- Las comidas se repiten dos a dos (lunes y miércoles, martes y jueves) para cocinar más cantidad.
+- Máximo 2 veces por semana de cada uno: pasta, arroz, fideos/noodles y patata.
+- Las comidas no se pueden repetir de las 2 semanas anteriores. Las cenas sí pueden repetirse.
+- Si usas una receta que ya tengo, enlázala con su id.
+
+Comidas de las 2 semanas anteriores:
+${past.length ? past.join('\n') : '(ninguna apuntada)'}
+
+Mis recetas:
+${rec || '(ninguna)'}
+
+Utensilios: ${ut || 'sin apuntar'}.`;
   }
-  function fitsLimits(ws, recipe, times) {
-    const c = weekFamilyCounts(ws);
-    return slotFamilies({ recipeId: recipe.id }).every((k) => { const f = FAMILIES.find((x) => x.k === k); return !f || !f.max || (c[k] || 0) + times <= f.max; });
-  }
-  function generateMenu(ws) {
-    const mains = state.recipes.filter(isMainRecipe);
-    if (!mains.length) return { filled: 0, missing: ['No hay recetas de platos principales.'] };
-    const recent = new Set();
-    for (let off = -14; off <= 20; off++) {
-      if (off >= 0 && off <= 6) continue;
-      const day = state.menu[dateKey(addDays(ws, off))]; if (day && day.comida) recent.add(entryKey(day.comida));
-    }
-    const used = new Set();
-    for (let i = 0; i < 7; i++) { const d = state.menu[dateKey(addDays(ws, i))]; if (d && d.comida) used.add(entryKey(d.comida)); }
-    const empty = (i, sl) => { const d = state.menu[dateKey(addDays(ws, i))]; return !(d && d[sl]); };
-    let filled = 0; const missing = [];
-    const put = (i, sl, r) => { setSlot(dateKey(addDays(ws, i)), sl, { recipeId: r.id }); filled++; };
-    const groups = [[0, 2], [1, 3], [4], [5], [6]];
-    for (const g of groups) {
-      const idx = g.filter((i) => empty(i, 'comida'));
-      if (!idx.length) continue;
-      const times = idx.length;
-      const cands = shuffle(mains).sort((a, b) => isLight(a) - isLight(b)).filter((r) => !recent.has('r:' + r.id) && !used.has('r:' + r.id) && fitsLimits(ws, r, times));
-      if (!cands.length) { missing.push(...idx.map((i) => cap1(addDays(ws, i).toLocaleDateString('es-ES', { weekday: 'long' })) + ' (comida)')); continue; }
-      idx.forEach((i) => put(i, 'comida', cands[0])); used.add('r:' + cands[0].id);
-    }
-    for (let i = 0; i < 7; i++) {
-      if (!empty(i, 'cena')) continue;
-      const today = state.menu[dateKey(addDays(ws, i))] || {}, prev = state.menu[dateKey(addDays(ws, i - 1))] || {};
-      const uses = {}; for (let j = 0; j < 7; j++) { const dd = state.menu[dateKey(addDays(ws, j))] || {}; for (const sl of ['comida', 'cena']) { const e = dd[sl]; if (e && e.recipeId) uses[e.recipeId] = (uses[e.recipeId] || 0) + 1; } }
-      const cands = shuffle(mains).filter((r) => entryKey(today.comida) !== 'r:' + r.id && entryKey(prev.cena) !== 'r:' + r.id && (uses[r.id] || 0) < 2 && fitsLimits(ws, r, 1))
-        .sort((a, b) => ((uses[a.id] || 0) - (uses[b.id] || 0)) || (isLight(b) - isLight(a)));
-      if (!cands.length) { missing.push(cap1(addDays(ws, i).toLocaleDateString('es-ES', { weekday: 'long' })) + ' (cena)'); continue; }
-      put(i, 'cena', cands[0]);
-    }
-    return { filled, missing };
+  async function copyMenuRequest(ws) {
+    const text = menuRequestText(ws);
+    try { await navigator.clipboard.writeText(text); toast('Copiado: pégalo en el chat con Claude'); }
+    catch (e) { openSheet(`<h3>Petición para Claude</h3><p class="muted">Selecciona todo el texto, cópialo y pégalo en el chat.</p><textarea rows="12" readonly>${esc(text)}</textarea><div class="btn-row"><button class="btn" data-act="closeSheet">Cerrar</button></div>`); }
   }
   function viewMenu() {
     const ws = startOfWeek(addDays(new Date(), ui.weekOffset * 7)), we = addDays(ws, 6), today = dateKey();
     const ms = (d) => d.toLocaleDateString('es-ES', { month: 'short' }).replace('.', '');
-    let html = `<div class="row wrap" style="margin-bottom:.5rem"><button class="btn small" data-act="genMenu">✨ Proponer menú</button><button class="btn small secondary" data-act="openImport">⬇ Importar menú o recetas</button></div><div class="row spread"><button class="icon-btn" data-act="weekPrev" aria-label="Semana anterior">‹</button><div style="text-align:center"><strong>${ws.getDate()} ${ms(ws)} – ${we.getDate()} ${ms(we)}</strong>${ui.weekOffset === 0 ? '<div class="muted small">Esta semana</div>' : '<div><button class="btn small ghost" data-act="weekToday">Ir a hoy</button></div>'}</div><button class="icon-btn" data-act="weekNext" aria-label="Semana siguiente">›</button></div>`;
+    let html = `<div class="row wrap" style="margin-bottom:.5rem"><button class="btn small" data-act="askMenu">💬 Pedir menú a Claude</button><button class="btn small secondary" data-act="openImport">⬇ Importar menú o recetas</button></div><div class="row spread"><button class="icon-btn" data-act="weekPrev" aria-label="Semana anterior">‹</button><div style="text-align:center"><strong>${ws.getDate()} ${ms(ws)} – ${we.getDate()} ${ms(we)}</strong>${ui.weekOffset === 0 ? '<div class="muted small">Esta semana</div>' : '<div><button class="btn small ghost" data-act="weekToday">Ir a hoy</button></div>'}</div><button class="icon-btn" data-act="weekNext" aria-label="Semana siguiente">›</button></div>`;
     html += varietyHtml(ws);
     for (let i = 0; i < 7; i++) {
       const d = addDays(ws, i), key = dateKey(d), entry = state.menu[key] || {};
@@ -934,13 +914,7 @@
       ui.draft = null; save(); go(`#receta/${r.id}`); toast('Receta guardada');
     },
     /* menú */
-    genMenu() {
-      const ws = startOfWeek(addDays(new Date(), ui.weekOffset * 7));
-      const r = generateMenu(ws);
-      render();
-      toast(r.filled ? `Menú propuesto: ${plural(r.filled, 'plato añadido', 'platos añadidos')}.` : 'No había huecos que rellenar.');
-      if (r.missing.length) setTimeout(() => confirmDialog('Faltan recetas para completar: ' + r.missing.join(', ') + '. Añade más recetas o pídeme un menú en el chat.', 'Vale', false, ''), 400);
-    },
+    askMenu() { copyMenuRequest(startOfWeek(addDays(new Date(), ui.weekOffset * 7))); },
     weekPrev() { ui.weekOffset--; render(); },
     weekNext() { ui.weekOffset++; render(); },
     weekToday() { ui.weekOffset = 0; render(); },
