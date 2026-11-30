@@ -217,3 +217,5 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 .cook-body .tm-badge { width: 6.2rem; }
 .cook-body .tm-lab { font-size: .98rem; }
 .sheet .tm-circ { width: 3.8rem; height: 3.8rem; }
+
+.chip.warn { background: #fbe3d6; color: #a3401a; border-color: #eab79b; }

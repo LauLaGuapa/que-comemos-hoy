@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '1.3.1';
+  const APP_VERSION = '1.4.0';
   const STORE_KEY = 'qch.v1';
   const TIMERS_KEY = 'qch.timers';
   const DEFAULT_TAGS = ['Primeros y segundos', 'Pan, masas y repostería', 'Postres y helados', 'Rápidas y entre semana'];
@@ -532,10 +532,46 @@
   }
 
   /* ---------- vistas: menú semanal ---------- */
+  /* Variedad semanal: cuenta platos por tipo de base (pasta, arroz, patata...) y avisa si se pasan del límite */
+  const FAMILIES = [
+    { k: 'pasta', name: 'Pasta', re: /pasta|macarron|espagueti|spaghetti|tallarin|lasana|penne|fusilli|rigatoni|canelon|ravioli|gnocchi|noqui/, max: 2 },
+    { k: 'arroz', name: 'Arroz', re: /\barroz\b|paella|risotto/, max: 2 },
+    { k: 'fideos', name: 'Fideos / noodles', re: /noodle|fideo/, max: 2 },
+    { k: 'patata', name: 'Patata', re: /patata|papas|tortilla de patata/, max: 2 },
+    { k: 'legumbres', name: 'Legumbres', re: /garbanzo|lenteja|alubia|judias blancas|judias pintas|hummus|frijol/, max: null },
+    { k: 'carne', name: 'Carne roja', re: /cerdo|ternera|cordero|lomo|guanciale|buey|pulled pork|hamburguesa|bolonesa/, max: null },
+    { k: 'pescado', name: 'Pescado', re: /pescado|merluza|salmon|bacalao|atun|sardina|dorada|lubina|gambas|rape|calamar/, max: null }
+  ];
+  function slotFamilies(e) {
+    if (!e) return [];
+    const r = e.recipeId && getRecipe(e.recipeId);
+    let t = norm((r ? r.name + ' ' + r.ingredients.map((i) => i.name).join(' ') : '') + ' ' + (e.text || ''));
+    if (/sobras|comemos fuera|fuera de casa/.test(t) && !r && !/pasta|arroz|patata/.test(t)) return [];
+    t = t.replace(/(noodles?|fideos?) de arroz/g, ' noodle ');
+    return FAMILIES.filter((f) => f.re.test(t)).map((f) => f.k);
+  }
+  function varietyHtml(ws) {
+    const counts = {}; let any = false;
+    for (let i = 0; i < 7; i++) {
+      const day = state.menu[dateKey(addDays(ws, i))] || {};
+      for (const sl of Object.keys(SLOT_LABELS)) { const fs = slotFamilies(day[sl]); if (day[sl]) any = true; fs.forEach((k) => { counts[k] = (counts[k] || 0) + 1; }); }
+    }
+    if (!any) return '';
+    const over = [], low = [];
+    const chips = FAMILIES.filter((f) => counts[f.k]).map((f) => {
+      const n = counts[f.k] || 0, bad = (f.max && n > f.max) || (f.min && n < f.min);
+      if (f.max && n > f.max) over.push(`${f.name.toLowerCase()} ${n} veces (lo ideal, máx. ${f.max})`);
+      if (f.min && n < f.min) low.push(`${f.name.toLowerCase()} solo ${n} (mejor al menos ${f.min})`);
+      return `<span class="chip static ${bad ? 'warn' : f.max ? 'green' : ''}">${esc(f.name)} ${n}${f.max ? '/' + f.max : f.min ? ' (mín. ' + f.min + ')' : ''}</span>`;
+    }).join('');
+    const msg = over.length || low.length ? `<p class="small" style="margin:.5rem 0 0">⚠ Revisa: ${esc(over.concat(low).join('; '))}.</p>` : '<p class="muted small" style="margin:.5rem 0 0">✓ Semana variada.</p>';
+    return `<div class="card"><strong>Variedad de la semana</strong><div class="chips">${chips}</div>${msg}</div>`;
+  }
   function viewMenu() {
     const ws = startOfWeek(addDays(new Date(), ui.weekOffset * 7)), we = addDays(ws, 6), today = dateKey();
     const ms = (d) => d.toLocaleDateString('es-ES', { month: 'short' }).replace('.', '');
     let html = `<div class="row wrap" style="margin-bottom:.5rem"><button class="btn small secondary" data-act="openImport">⬇ Importar menú o recetas</button></div><div class="row spread"><button class="icon-btn" data-act="weekPrev" aria-label="Semana anterior">‹</button><div style="text-align:center"><strong>${ws.getDate()} ${ms(ws)} – ${we.getDate()} ${ms(we)}</strong>${ui.weekOffset === 0 ? '<div class="muted small">Esta semana</div>' : '<div><button class="btn small ghost" data-act="weekToday">Ir a hoy</button></div>'}</div><button class="icon-btn" data-act="weekNext" aria-label="Semana siguiente">›</button></div>`;
+    html += varietyHtml(ws);
     for (let i = 0; i < 7; i++) {
       const d = addDays(ws, i), key = dateKey(d), entry = state.menu[key] || {};
       html += `<div class="card day-card" style="${key === today ? 'border-color:var(--accent)' : ''}"><h3 class="serif">${cap1(d.toLocaleDateString('es-ES', { weekday: 'long' }))} ${d.getDate()}${key === today ? ' · hoy' : ''}</h3>${slotList().map((s) => `<div class="slot"><span class="lbl">${SLOT_LABELS[s]}</span><button class="slot-btn val" data-act="pickSlot" data-date="${key}" data-slot="${s}">${entry[s] && (entry[s].recipeId && getRecipe(entry[s].recipeId) || entry[s].text) ? (entry[s].recipeId && getRecipe(entry[s].recipeId) ? `<strong>${esc(getRecipe(entry[s].recipeId).name)}</strong>` : esc(entry[s].text)) : '<span class="empty">Toca para elegir</span>'}</button></div>`).join('')}</div>`;
