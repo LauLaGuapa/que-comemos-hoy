@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '1.6.0';
+  const APP_VERSION = '1.6.1';
   const STORE_KEY = 'qch.v1';
   const TIMERS_KEY = 'qch.timers';
   const DEFAULT_TAGS = ['Primeros y segundos', 'Pan, masas y repostería', 'Postres y helados', 'Rápidas y entre semana'];
@@ -695,6 +695,7 @@ Reglas:
 - Máximo 2 veces por semana de cada uno: pasta, arroz, fideos/noodles y patata.
 - Las comidas no se pueden repetir de las 2 semanas anteriores. Las cenas sí pueden repetirse.
 - Si usas una receta que ya tengo, enlázala con su id.
+- En los platos nuevos, incluye los ingredientes con cantidades (para la lista de la compra) y marca como sobras («leftover») las comidas que repiten otro día, sin ingredientes.
 
 Comidas de las 2 semanas anteriores:
 ${past.length ? past.join('\n') : '(ninguna apuntada)'}
