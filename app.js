@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '1.5.1';
+  const APP_VERSION = '1.6.0';
   const STORE_KEY = 'qch.v1';
   const TIMERS_KEY = 'qch.timers';
   const DEFAULT_TAGS = ['Primeros y segundos', 'Pan, masas y repostería', 'Postres y helados', 'Rápidas y entre semana'];
@@ -111,7 +111,8 @@
     utensils: [],
     menu: {},
     log: [],
-    settings: { created: new Date().toISOString(), lastBackup: null, showBreakfast: false }
+    shopping: {},
+    settings: { created: new Date().toISOString(), lastBackup: null, showBreakfast: false, pantry: [] }
   });
 
   function loadState() {
@@ -121,7 +122,7 @@
         const s = JSON.parse(raw);
         if (s && Array.isArray(s.recipes)) {
           const d = defaultState();
-          return { ...d, ...s, settings: { ...d.settings, ...(s.settings || {}) }, utensils: s.utensils || [], menu: s.menu || {}, log: Array.isArray(s.log) ? s.log : [] };
+          return { ...d, ...s, settings: { ...d.settings, ...(s.settings || {}), pantry: Array.isArray((s.settings || {}).pantry) ? s.settings.pantry : [] }, utensils: s.utensils || [], menu: s.menu || {}, log: Array.isArray(s.log) ? s.log : [], shopping: s.shopping && typeof s.shopping === 'object' ? s.shopping : {} };
         }
       }
     } catch (e) { storageOk = false; }
@@ -258,6 +259,9 @@
         const entry = {};
         if (v.recipeId) entry.recipeId = String(v.recipeId);
         if (v.text) entry.text = String(v.text);
+        if (Array.isArray(v.ingredients)) entry.ingredients = v.ingredients.map((i) => (typeof i === 'string' ? parseIng(i) : { qty: i.qty == null || i.qty === '' ? null : Number(i.qty), unit: i.unit || '', name: String(i.name || '') })).filter((i) => i && i.name);
+        if (v.leftover) entry.leftover = true;
+        if (Number(v.x) > 0 && Number(v.x) !== 1) entry.x = Number(v.x);
         if (entry.recipeId || entry.text) { out[day] = out[day] || {}; out[day][slot] = entry; }
       }
     }
@@ -313,6 +317,7 @@
       else { title = r.name; html = viewRecipe(r); }
     } else if (name === 'editar') { tab = 'recetas'; back = true; title = arg === 'nuevo' ? 'Nueva receta' : 'Editar receta'; html = viewEditor(arg); }
     else if (name === 'menu') { title = 'Menú semanal'; html = viewMenu(); }
+    else if (name === 'compra') { tab = 'menu'; back = true; title = 'Lista de la compra'; html = viewShopping(); }
     else if (name === 'cocina') { title = 'Mi cocina'; html = viewKitchen(); }
     else if (name === 'guia') { tab = 'cocina'; back = true; title = 'Guía Thermomix'; html = viewGuide(); }
     else if (name === 'estadisticas') { tab = 'cocina'; back = true; title = 'Estadísticas'; html = viewStats(); }
@@ -567,6 +572,114 @@
     const msg = over.length || low.length ? `<p class="small" style="margin:.5rem 0 0">⚠ Revisa: ${esc(over.concat(low).join('; '))}.</p>` : '<p class="muted small" style="margin:.5rem 0 0">✓ Semana variada.</p>';
     return `<div class="card"><strong>Variedad de la semana</strong><div class="chips">${chips}</div>${msg}</div>`;
   }
+  /* ---------- lista de la compra (a partir del menú de la semana) ---------- */
+  const SECTIONS = [
+    { k: 'verdura', name: '🥬 Verdura y fruta', re: /cebolla|ajo|zanahoria|patata|tomate|calabac|calabaza|pimiento|apio|puerro|espinaca|brocoli|coliflor|alcachofa|lechuga|ensalada|limon|naranja|manzana|perejil|albahaca|judia|champi|seta|pepino|rucula|canonigo|aguacate|cebolleta|berenjena|calabacin|col\b|lombarda|esparrago|fruta|platano|pera\b/ },
+    { k: 'carne', name: '🥩 Carne y pescado', re: /cerdo|lomo|pollo|ternera|carne|guanciale|jamon|chorizo|bacon|panceta|merluza|salmon|gamba|atun|anchoa|pescado|bacalao|costilla|paleta|aguja|hamburguesa|pavo|cordero|sepia|calamar/ },
+    { k: 'lacteos', name: '🥛 Lácteos y huevos', re: /leche|queso|nata|crema de leche|mantequilla|yogur|huevo|parmesano|philadelphia|mozzarella|cabra|kefir/ },
+    { k: 'despensa', name: '🥫 Despensa', re: /arroz|pasta|fideo|noodle|harina|aceite|sal\b|pimienta|azucar|vinagre|salsa|soja|garbanzo|lenteja|alubia|conserva|caldo|pimenton|comino|mostaza|miel|galleta|cacao|chocolate|maicena|ketchup|kétchup|tahini|hummus|laurel|nuez moscada|ajo en polvo|vino|pan\b|tostada|pizza|masa|rigatoni|espagueti|macarron|tomate triturado|tomate concentrado/ }
+  ];
+  const sectionOf = (key) => { if (/triturado|concentrado|en conserva|frito|^caldo|^pane?\b|^rebanada|pan de /.test(key)) return 'despensa'; const f = SECTIONS.find((x) => x.re.test(key)); return f ? f.k : 'otros'; };
+  const DEFAULT_PANTRY = /^(agua|sal|pimienta|sal y pimienta|aceite|aceite de oliva|aceite de oliva virgen extra|aceite de girasol)\b/;
+  function normUnit(unit, qty) {
+    const u = String(unit || '').toLowerCase().replace(/\.$/, '');
+    if (u === 'kg') return { u: 'g', q: qty == null ? null : qty * 1000 };
+    if (u === 'l') return { u: 'ml', q: qty == null ? null : qty * 1000 };
+    if (u === 'cl') return { u: 'ml', q: qty == null ? null : qty * 10 };
+    if (/^(cda|cdas|cucharada|cucharadas)$/.test(u)) return { u: 'cda', q: qty };
+    if (/^(cdta|cdtas|cucharadita|cucharaditas)$/.test(u)) return { u: 'cdta', q: qty };
+    if (/^(ud|uds|unidad|unidades)$/.test(u)) return { u: '', q: qty };
+    return { u, q: qty };
+  }
+  const singular = (w) => {
+    if (/(on|in|an|or|ar|er|al|az)es$/.test(w) && w.length > 5) return w.slice(0, -2);
+    return w.length > 3 && w.endsWith('s') && !/(ss|us|is)$/.test(w) ? w.slice(0, -1) : w;
+  };
+  const SKIP_WORDS = /^(maduro|fresco|grande|pequeno|mediano|tierno|blanco)s?$/;
+  /* peso aproximado por unidad (g) para sumar «3 cebollas» + «100 g de cebolla» */
+  const UNIT_WEIGHT = { cebolla: 150, zanahoria: 100, patata: 200, calabacin: 250, tomate: 150, puerro: 150, pimiento: 200, limon: 100, berenjena: 250, pepino: 250 };
+  function shoppingItems(ws) {
+    const map = new Map();
+    for (let i = 0; i < 7; i++) {
+      const day = state.menu[dateKey(addDays(ws, i))] || {};
+      for (const sl of Object.keys(SLOT_LABELS)) {
+        const e = day[sl]; if (!e || e.leftover) continue;
+        const r = e.recipeId && getRecipe(e.recipeId);
+        const ings = r ? r.ingredients : (e.ingredients || []);
+        const f = Number(e.x) || 1;
+        for (const ing of ings) {
+          if (/opcional/i.test(ing.name)) continue;
+          const base = String(ing.name).split(/[,(]/)[0].trim().replace(/^(dientes?|ramas?|bricks?|botes?|latas?|ramitas?) de /i, '');
+          if (!base) continue;
+          const nk = norm(base).split(/\s+/).filter((w) => !SKIP_WORDS.test(w)).map(singular).join(' ');
+          if (DEFAULT_PANTRY.test(nk) || state.settings.pantry.includes(nk)) continue;
+          let { u, q } = normUnit(ing.unit, ing.qty == null ? null : ing.qty * f);
+          const w = sectionOf(nk) === 'despensa' ? 0 : UNIT_WEIGHT[nk.split(' ')[0]];
+          if (w && u === 'g' && q != null) { u = ''; q = q / w; }
+          const key = nk + '|' + u;
+          const it = map.get(key) || { key, nk, name: base, unit: u, qty: 0, unknown: false, sec: sectionOf(nk) };
+          if (q == null) it.unknown = true; else it.qty += q;
+          map.set(key, it);
+        }
+      }
+    }
+    return Array.from(map.values());
+  }
+  function fmtShopQty(it, q) {
+    if (it.unknown && !q) return '';
+    if (it.unit === '' && sectionOf(it.nk) !== 'despensa' && UNIT_WEIGHT[it.nk.split(' ')[0]]) return String(Math.ceil(q - 0.0001));
+    if (it.unit === 'g' && q >= 1000) return `${trimNum(q / 1000)} kg`;
+    if (it.unit === 'ml' && q >= 1000) return `${trimNum(q / 1000)} l`;
+    return `${fmtQty(q, it.unit)}${it.unit ? ' ' + it.unit : ''}`;
+  }
+  const weekKey = (ws) => dateKey(ws);
+  const shopState = (ws) => { const k = weekKey(ws); if (!state.shopping[k]) state.shopping[k] = { have: {}, done: {}, extra: [] }; const w = state.shopping[k]; w.have = w.have || {}; w.done = w.done || {}; w.extra = w.extra || []; return w; };
+  function shoppingModel(ws) {
+    const sh = state.shopping[weekKey(ws)] || { have: {}, done: {}, extra: [] };
+    const need = [], have = [];
+    for (const it of shoppingItems(ws)) {
+      const h = (sh.have || {})[it.key] || 0, rest = it.qty - h;
+      if (it.qty > 0 && rest <= 0.0001) have.push(it);
+      else if (h > 0) need.push({ ...it, qty: rest, had: h });
+      else need.push(it);
+    }
+    return { need, have, sh };
+  }
+  function viewShopping() {
+    const ws = startOfWeek(addDays(new Date(), ui.weekOffset * 7)), we = addDays(ws, 6);
+    const ms = (d) => d.toLocaleDateString('es-ES', { month: 'short' }).replace('.', '');
+    const { need, have, sh } = shoppingModel(ws);
+    const hasMenu = Object.keys(state.menu).some((k) => k >= dateKey(ws) && k <= dateKey(we));
+    let html = `<div class="row spread"><button class="icon-btn" data-act="weekPrev" aria-label="Semana anterior">‹</button><div style="text-align:center"><strong>${ws.getDate()} ${ms(ws)} – ${we.getDate()} ${ms(we)}</strong>${ui.weekOffset === 0 ? '<div class="muted small">Esta semana</div>' : '<div><button class="btn small ghost" data-act="weekToday">Ir a hoy</button></div>'}</div><button class="icon-btn" data-act="weekNext" aria-label="Semana siguiente">›</button></div>`;
+    html += `<div class="row wrap" style="margin:.6rem 0"><button class="btn small" data-act="shopCopy">📋 Copiar lista</button><button class="btn small secondary" data-act="shopAdd">+ Añadir producto</button></div>`;
+    if (!hasMenu) return html + emptyState('🗓️', 'Esta semana no tiene menú apuntado.', '<a class="btn" href="#menu">Ir al menú</a>');
+    const row = (k, label, qty, done, extra) => `<div class="shop-row${done ? ' done' : ''}"><label class="grow"><input type="checkbox" data-change="shopDone" data-k="${esc(k)}" ${done ? 'checked' : ''}> <span>${esc(label)}</span>${qty ? ` <span class="muted">· ${esc(qty)}</span>` : ''}</label>${extra || ''}</div>`;
+    const groups = SECTIONS.concat([{ k: 'otros', name: '🧺 Otros' }]);
+    let any = false;
+    for (const g of groups) {
+      const list = need.filter((it) => it.sec === g.k).sort((a, b) => a.name.localeCompare(b.name, 'es'));
+      if (!list.length) continue; any = true;
+      html += `<div class="card"><strong>${g.name}</strong>${list.map((it) => row(it.key, cap1(it.name), (it.qty > 0 ? fmtShopQty(it, it.qty) : '') + (it.had ? ` (ya tienes ${fmtShopQty(it, it.had)})` : ''), !!sh.done[it.key], `<button class="btn small ghost" data-act="shopHave" data-k="${esc(it.key)}">Ya tengo</button>`)).join('')}</div>`;
+    }
+    if (sh.extra && sh.extra.length) { any = true; html += `<div class="card"><strong>✍️ Añadidos por ti</strong>${sh.extra.map((x) => row('x:' + x.id, x.name, '', !!sh.done['x:' + x.id], `<button class="btn small ghost" data-act="shopDel" data-id="${esc(x.id)}" aria-label="Quitar">✕</button>`)).join('')}</div>`; }
+    if (!any) html += emptyState('✅', 'No hace falta comprar nada. Los platos de esta semana no tienen ingredientes apuntados, o ya lo tienes todo.');
+    if (have.length) html += `<details class="card"><summary>Ya tienes (${have.length})</summary>${have.map((it) => `<div class="shop-row"><span class="grow">${esc(cap1(it.name))} <span class="muted">· ${esc(fmtShopQty(it, it.qty))}</span></span><button class="btn small ghost" data-act="shopUnhave" data-k="${esc(it.key)}">Deshacer</button></div>`).join('')}</details>`;
+    html += '<p class="muted small">La lista sale de los ingredientes de las recetas y de los platos del menú que traen ingredientes. Las sobras no cuentan. La sal, el agua, la pimienta y el aceite no se apuntan.</p>';
+    return html;
+  }
+  function shoppingText(ws) {
+    const we = addDays(ws, 6), { need, sh } = shoppingModel(ws);
+    const ms = (d) => d.toLocaleDateString('es-ES', { month: 'short' }).replace('.', '');
+    let t = `Lista de la compra (${ws.getDate()} ${ms(ws)} – ${we.getDate()} ${ms(we)})\n`;
+    for (const g of SECTIONS.concat([{ k: 'otros', name: '🧺 Otros' }])) {
+      const list = need.filter((it) => it.sec === g.k && !sh.done[it.key]).sort((a, b) => a.name.localeCompare(b.name, 'es'));
+      if (list.length) t += `\n${g.name}\n` + list.map((it) => `- ${cap1(it.name)}${it.qty > 0 ? ' ' + fmtShopQty(it, it.qty) : ''}`).join('\n') + '\n';
+    }
+    const ex = (sh.extra || []).filter((x) => !sh.done['x:' + x.id]);
+    if (ex.length) t += `\nOtros\n` + ex.map((x) => `- ${x.name}`).join('\n') + '\n';
+    return t.trim();
+  }
+
   /* Petición de menú para Claude: el menú lo prepara Claude en el chat y se importa aquí */
   function menuRequestText(ws) {
     const we = addDays(ws, 6), fmt = (d) => d.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' });
@@ -599,7 +712,7 @@ Utensilios: ${ut || 'sin apuntar'}.`;
   function viewMenu() {
     const ws = startOfWeek(addDays(new Date(), ui.weekOffset * 7)), we = addDays(ws, 6), today = dateKey();
     const ms = (d) => d.toLocaleDateString('es-ES', { month: 'short' }).replace('.', '');
-    let html = `<div class="row wrap" style="margin-bottom:.5rem"><button class="btn small" data-act="askMenu">💬 Pedir menú a Claude</button><button class="btn small secondary" data-act="openImport">⬇ Importar menú o recetas</button></div><div class="row spread"><button class="icon-btn" data-act="weekPrev" aria-label="Semana anterior">‹</button><div style="text-align:center"><strong>${ws.getDate()} ${ms(ws)} – ${we.getDate()} ${ms(we)}</strong>${ui.weekOffset === 0 ? '<div class="muted small">Esta semana</div>' : '<div><button class="btn small ghost" data-act="weekToday">Ir a hoy</button></div>'}</div><button class="icon-btn" data-act="weekNext" aria-label="Semana siguiente">›</button></div>`;
+    let html = `<div class="row wrap" style="margin-bottom:.5rem"><a class="btn small" href="#compra">🛒 Lista de la compra</a><button class="btn small" data-act="askMenu">💬 Pedir menú a Claude</button><button class="btn small secondary" data-act="openImport">⬇ Importar menú o recetas</button></div><div class="row spread"><button class="icon-btn" data-act="weekPrev" aria-label="Semana anterior">‹</button><div style="text-align:center"><strong>${ws.getDate()} ${ms(ws)} – ${we.getDate()} ${ms(we)}</strong>${ui.weekOffset === 0 ? '<div class="muted small">Esta semana</div>' : '<div><button class="btn small ghost" data-act="weekToday">Ir a hoy</button></div>'}</div><button class="icon-btn" data-act="weekNext" aria-label="Semana siguiente">›</button></div>`;
     html += varietyHtml(ws);
     for (let i = 0; i < 7; i++) {
       const d = addDays(ws, i), key = dateKey(d), entry = state.menu[key] || {};
@@ -657,7 +770,7 @@ Utensilios: ${ut || 'sin apuntar'}.`;
 
   /* ---------- copia de seguridad ---------- */
   function exportObject() {
-    return { app: 'que-comemos-hoy', version: 1, exportedAt: new Date().toISOString(), recipes: state.recipes, utensils: state.utensils, menu: state.menu, log: state.log, settings: { showBreakfast: state.settings.showBreakfast } };
+    return { app: 'que-comemos-hoy', version: 1, exportedAt: new Date().toISOString(), recipes: state.recipes, utensils: state.utensils, menu: state.menu, log: state.log, shopping: state.shopping, settings: { showBreakfast: state.settings.showBreakfast, pantry: state.settings.pantry } };
   }
   function markBackup() { state.settings.lastBackup = new Date().toISOString(); save(); if (currentRoute().name === 'cocina' || currentRoute().name === 'inicio') render(); }
   const backupName = () => `que-comemos-hoy-${dateKey()}.json`;
@@ -717,6 +830,8 @@ Utensilios: ${ut || 'sin apuntar'}.`;
     for (const [day, slots] of Object.entries(menu)) state.menu[day] = { ...(state.menu[day] || {}), ...slots };
     for (const l of log) if (!state.log.some((x) => x.id === l.id)) state.log.push(l);
     if (obj.settings && typeof obj.settings.showBreakfast === 'boolean') state.settings.showBreakfast = obj.settings.showBreakfast;
+    if (obj.settings && Array.isArray(obj.settings.pantry)) state.settings.pantry = Array.from(new Set(state.settings.pantry.concat(obj.settings.pantry.map(String))));
+    if (obj.shopping && typeof obj.shopping === 'object') for (const [wk, v] of Object.entries(obj.shopping)) if (DATE_RE.test(wk) && !state.shopping[wk] && v && typeof v === 'object') state.shopping[wk] = v;
     save(); closeSheet(); render();
     toast(`Importado: ${[recipes.length && plural(recipes.length, 'receta', 'recetas'), utensils.length && plural(utensils.length, 'utensilio', 'utensilios'), Object.keys(menu).length && plural(Object.keys(menu).length, 'día de menú', 'días de menú')].filter(Boolean).join(', ') || 'sin cambios'}`);
   }
@@ -914,6 +1029,42 @@ Utensilios: ${ut || 'sin apuntar'}.`;
       ui.draft = null; save(); go(`#receta/${r.id}`); toast('Receta guardada');
     },
     /* menú */
+    shopCopy() {
+      const ws = startOfWeek(addDays(new Date(), ui.weekOffset * 7)), text = shoppingText(ws);
+      if (navigator.share) { navigator.share({ text }).catch(() => {}); return; }
+      (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => toast('Lista copiada'), () => openSheet(`<h3>Lista de la compra</h3><textarea rows="12" readonly>${esc(text)}</textarea><div class="btn-row"><button class="btn" data-act="closeSheet">Cerrar</button></div>`));
+    },
+    shopAdd() { openSheet(`<h3>Añadir producto</h3><input type="text" id="shopName" placeholder="Por ejemplo: papel de cocina"><div class="btn-row"><button class="btn ghost" data-act="closeSheet">Cancelar</button><button class="btn" data-act="shopAddOk">Añadir</button></div>`); setTimeout(() => { const i = $('#shopName'); if (i) i.focus(); }, 100); },
+    shopAddOk() {
+      const name = ($('#shopName').value || '').trim(); if (!name) return;
+      const ws = startOfWeek(addDays(new Date(), ui.weekOffset * 7)), sh = shopState(ws);
+      sh.extra.push({ id: uid('x'), name }); save(); closeSheet(); render();
+    },
+    shopDel(el) { const sh = shopState(startOfWeek(addDays(new Date(), ui.weekOffset * 7))); sh.extra = sh.extra.filter((x) => x.id !== el.dataset.id); save(); render(); },
+    shopHave(el) {
+      const ws = startOfWeek(addDays(new Date(), ui.weekOffset * 7)), it = shoppingItems(ws).find((x) => x.key === el.dataset.k); if (!it) return;
+      ui.shopKey = it.key;
+      const hasQty = it.qty > 0;
+      openSheet(`<h3>${esc(cap1(it.name))}</h3><p class="muted">${hasQty ? `Necesitas ${esc(fmtShopQty(it, it.qty))}.` : 'La receta no dice cantidad.'}</p>
+        ${hasQty ? `<label for="haveQty">¿Cuánto tienes ya${it.unit ? ' (en ' + esc(it.unit) + ')' : ''}?</label><div class="row"><input type="number" inputmode="decimal" id="haveQty" class="grow" min="0" step="any"><button class="btn small" data-act="shopHaveQty">Guardar</button></div>` : ''}
+        <div class="btn-row"><button class="btn secondary" data-act="shopHaveAll">Lo tengo todo</button></div>
+        <div class="btn-row"><button class="btn ghost" data-act="shopPantry">Siempre lo tengo (no apuntarlo más)</button><button class="btn ghost" data-act="closeSheet">Cerrar</button></div>`);
+    },
+    shopHaveQty() {
+      const ws = startOfWeek(addDays(new Date(), ui.weekOffset * 7)), v = parseFloat(String(($('#haveQty') || {}).value || '').replace(',', '.'));
+      if (isNaN(v) || v < 0) { toast('Escribe un número'); return; }
+      const sh = shopState(ws); sh.have[ui.shopKey] = v; save(); closeSheet(); render();
+    },
+    shopHaveAll() {
+      const ws = startOfWeek(addDays(new Date(), ui.weekOffset * 7)), it = shoppingItems(ws).find((x) => x.key === ui.shopKey); if (!it) return;
+      const sh = shopState(ws); sh.have[it.key] = Math.max(it.qty, 0.0001); save(); closeSheet(); render();
+    },
+    shopUnhave(el) { const sh = shopState(startOfWeek(addDays(new Date(), ui.weekOffset * 7))); delete sh.have[el.dataset.k]; save(); render(); },
+    shopPantry() {
+      const ws = startOfWeek(addDays(new Date(), ui.weekOffset * 7)), it = shoppingItems(ws).find((x) => x.key === ui.shopKey); if (!it) return;
+      if (!state.settings.pantry.includes(it.nk)) state.settings.pantry.push(it.nk);
+      save(); closeSheet(); render(); toast(`${cap1(it.name)} ya no se apuntará`);
+    },
     askMenu() { copyMenuRequest(startOfWeek(addDays(new Date(), ui.weekOffset * 7))); },
     weekPrev() { ui.weekOffset--; render(); },
     weekNext() { ui.weekOffset++; render(); },
@@ -996,6 +1147,7 @@ Utensilios: ${ut || 'sin apuntar'}.`;
   });
   document.addEventListener('change', (e) => {
     if (e.target.dataset && e.target.dataset.change === 'breakfast') { state.settings.showBreakfast = e.target.checked; save(); }
+    if (e.target.dataset && e.target.dataset.change === 'shopDone') { const sh = shopState(startOfWeek(addDays(new Date(), ui.weekOffset * 7))); if (e.target.checked) sh.done[e.target.dataset.k] = true; else delete sh.done[e.target.dataset.k]; save(); render(); }
   });
   window.addEventListener('hashchange', () => { if (!$('#cookmode').hidden) closeCook(); render(); });
   document.addEventListener('visibilitychange', () => {
