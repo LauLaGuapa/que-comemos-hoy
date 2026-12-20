@@ -308,11 +308,19 @@
     const [name, ...rest] = h.split('/');
     return { name, arg: decodeURIComponent(rest.join('/')) };
   }
-  const go = (hash) => { if (location.hash === hash) render(); else location.hash = hash; };
+  const go = (hash, replace) => {
+    if (location.hash === hash) render();
+    else if (replace) { try { history.replaceState(history.state, '', hash); } catch (e) { location.hash = hash; return; } render(); }
+    else location.hash = hash;
+  };
+  const nav = { i: null };       // posición de la pantalla actual en el historial de la app
+  const scrollMemo = {};         // scroll recordado por pantalla, para volver donde estabas
+  const isDetail = (n) => n === 'receta' || n === 'editar';
 
   function render() {
     const { name, arg } = currentRoute();
     const view = $('#view');
+    if (render.last != null) scrollMemo[render.last] = window.scrollY;
     let title = '¿Qué comemos hoy?', html = '', tab = name, back = false;
     if (name === 'recetas') { title = 'Recetas'; html = viewRecipes(); }
     else if (name === 'receta') {
@@ -327,12 +335,23 @@
     else if (name === 'guia') { tab = 'cocina'; back = true; title = 'Guía Thermomix'; html = viewGuide(); }
     else if (name === 'estadisticas') { tab = 'cocina'; back = true; title = 'Estadísticas'; html = viewStats(); }
     else { tab = 'inicio'; html = viewHome(); }
+    // la receta se ilumina en la pestaña desde la que se abrió (Inicio, Menú, Recetas…)
+    if (isDetail(name)) {
+      if (!isDetail(render.lastName)) ui.originTab = render.lastTab || 'recetas';
+      tab = ui.originTab || 'recetas';
+    } else ui.originTab = '';
     view.innerHTML = html;
     $('#pageTitle').textContent = title;
     $('#backBtn').hidden = !back;
     $$('#tabbar a').forEach((a) => a.classList.toggle('active', a.dataset.tab === tab));
-    if (render.last !== location.hash) window.scrollTo(0, 0);
-    render.last = location.hash;
+    const prevI = nav.i, hs = history.state;
+    if (hs && typeof hs.i === 'number') nav.i = hs.i;
+    else { nav.i = prevI == null ? 0 : prevI + 1; try { history.replaceState({ i: nav.i }, ''); } catch (e) { /* nada */ } }
+    if (render.last !== location.hash) {
+      const wentBack = prevI != null && nav.i < prevI;
+      window.scrollTo(0, wentBack ? (scrollMemo[location.hash] || 0) : 0);
+    }
+    render.last = location.hash; render.lastName = name; render.lastTab = tab;
   }
 
   const emptyState = (emoji, text, extra) => `<div class="empty-state"><div class="big">${emoji}</div><p>${text}</p>${extra || ''}</div>`;
@@ -415,7 +434,7 @@
   }
   function stars(n) { return n ? `<span class="stars" aria-label="${n} de 5">${'★'.repeat(n)}${'☆'.repeat(5 - n)}</span>` : ''; }
   function recipeCardsHtml(list) {
-    return list.map((r) => `<a class="card recipe-item" href="#receta/${esc(r.id)}"><p class="title">${esc(r.name)}</p><div class="muted small">${[r.time, plural(r.servings, 'ración', 'raciones')].filter(Boolean).map(esc).join(' · ')}</div><div class="chips">${r.tags.map((t) => `<span class="chip static">${esc(t)}</span>`).join('')}${r.equipment.map((e) => `<span class="chip green static">${esc(e)}</span>`).join('')}</div><div class="row spread small"><span>${stars(r.rating)}</span><span class="muted">Última vez: ${fmtAgo(r.lastCooked)}</span></div></a>`).join('');
+    return list.map((r) => `<a class="card recipe-item" href="#receta/${esc(r.id)}"><p class="title">${esc(r.name)}</p><div class="muted small">${[r.time, plural(r.servings, 'ración', 'raciones')].filter(Boolean).map(esc).join(' · ')}</div><div class="chips">${r.equipment.slice(0, 1).map((e) => `<span class="chip green static">${esc(e)}</span>`).join('')}${r.tags.slice(0, 2).map((t) => `<span class="chip static">${esc(t)}</span>`).join('')}</div><div class="row spread small"><span>${stars(r.rating)}</span><span class="muted">Última vez: ${fmtAgo(r.lastCooked)}</span></div></a>`).join('');
   }
   function recipeAreaHtml() {
     if (!state.recipes.length) return emptyState('📖', 'Aún no tienes recetas guardadas.', '<a class="btn" href="#editar/nuevo">Crear una receta</a>');
@@ -431,7 +450,7 @@
     const catName = ui.cat && ui.cat !== 'all' ? ui.cat : (ui.cat === 'all' ? 'Todas las recetas' : 'Resultados');
     const list = filteredRecipes();
     return `<div class="row spread" style="margin:.4rem 0"><button class="btn small ghost" data-act="catClear">‹ Secciones</button><strong>${esc(catName)}</strong><span class="muted small">${list.length}</span></div>
-      <div class="chips" aria-label="Filtros">${chip(ui.fav, 'toggleFav', null, '★ 4 o más')}${chip(ui.never, 'toggleNever', null, 'Sin cocinar aún')}${tags.map((t) => chip(ui.tag === t, 'filterTag', t, t)).join('')}${equips.map((e) => chip(ui.equip === e, 'filterEquip', e, e)).join('')}</div>
+      <div class="chips scroll" aria-label="Filtros">${chip(ui.fav, 'toggleFav', null, '★ 4 o más')}${chip(ui.never, 'toggleNever', null, 'Sin cocinar aún')}${tags.map((t) => chip(ui.tag === t, 'filterTag', t, t)).join('')}${equips.map((e) => chip(ui.equip === e, 'filterEquip', e, e)).join('')}</div>
       ${list.length ? recipeCardsHtml(list) : emptyState('🔎', 'No hay recetas con esos filtros.')}`;
   }
   function viewRecipes() {
@@ -478,7 +497,7 @@
     const serv = currentServings(r), factor = serv / r.servings;
     const meta = [r.time && `⏱ ${esc(r.time)}`, r.source && `Origen: ${esc(r.source)}`].filter(Boolean).join(' · ');
     return `
-      <div class="chips">${r.tags.map((t) => `<span class="chip static">${esc(t)}</span>`).join('')}${r.equipment.map((e) => `<span class="chip green static">${esc(e)}</span>`).join('')}</div>
+      <div class="chips scroll">${r.equipment.map((e) => `<span class="chip green static">${esc(e)}</span>`).join('')}${r.tags.map((t) => `<span class="chip static">${esc(t)}</span>`).join('')}</div>
       ${meta ? `<p class="muted">${meta}</p>` : ''}
       <div class="row wrap"><button class="btn grow" data-act="startCook" data-id="${esc(r.id)}">▶ Cocinar paso a paso</button></div>
       <div class="card">
@@ -1014,7 +1033,11 @@ Utensilios: ${ut || 'sin apuntar'}.`;
 
   /* ---------- acciones (delegación de eventos) ---------- */
   const actions = {
-    back() { const { name, arg } = currentRoute(); go(name === 'estadisticas' || name === 'guia' ? '#cocina' : name === 'editar' && arg !== 'nuevo' ? `#receta/${arg}` : '#recetas'); },
+    back() {
+      const { name, arg } = currentRoute();
+      if (nav.i > 0) { history.back(); return; }
+      go(name === 'estadisticas' || name === 'guia' ? '#cocina' : name === 'editar' && arg !== 'nuevo' ? `#receta/${arg}` : name === 'receta' && ui.originTab ? '#' + ui.originTab : '#recetas');
+    },
     pickCat(el) { ui.cat = el.dataset.v; ui.tag = ''; ui.equip = ''; ui.fav = false; ui.never = false; render(); },
     catClear() { ui.cat = ''; ui.q = ''; ui.tag = ''; ui.equip = ''; ui.fav = false; ui.never = false; render(); },
     toggleFav() { ui.fav = !ui.fav; render(); },
@@ -1033,7 +1056,7 @@ Utensilios: ${ut || 'sin apuntar'}.`;
       if (await confirmDialog(`¿Eliminar «${r.name}»? No se puede deshacer.`, 'Eliminar', true)) {
         state.recipes = state.recipes.filter((x) => x.id !== r.id);
         for (const d of Object.keys(state.menu)) for (const s of Object.keys(state.menu[d])) if (state.menu[d][s].recipeId === r.id) delete state.menu[d][s];
-        save(); closeSheet(); go('#recetas'); toast('Receta eliminada');
+        save(); closeSheet(); go('#recetas', true); toast('Receta eliminada');
       }
     },
     confirmYes() { const f = ui.confirm; ui.confirm = null; closeSheet(); if (f) f(true); },
@@ -1053,7 +1076,10 @@ Utensilios: ${ut || 'sin apuntar'}.`;
       const r = draftToRecipe(d, base);
       const i = state.recipes.findIndex((x) => x.id === r.id);
       if (i >= 0) state.recipes[i] = r; else state.recipes.push(r);
-      ui.draft = null; save(); go(`#receta/${r.id}`); toast('Receta guardada');
+      const wasEdit = i >= 0;
+      ui.draft = null; save();
+      if (wasEdit && nav.i > 0) history.back(); else go(`#receta/${r.id}`, true);
+      toast('Receta guardada');
     },
     /* menú */
     shopCopy() {
@@ -1184,6 +1210,7 @@ Utensilios: ${ut || 'sin apuntar'}.`;
   /* ---------- arranque ---------- */
   function init() {
     try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { /* nada */ }
+    try { history.scrollRestoration = 'manual'; } catch (e) { /* nada */ }
     save();
     if (Object.values(timers).some((t) => !t.done)) { ensureTicker(); tick(); }
     render();
