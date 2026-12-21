@@ -239,6 +239,7 @@
       lastCooked: r.lastCooked ? String(r.lastCooked) : null,
       createdAt: r.createdAt || new Date().toISOString()
     };
+    if (typeof r.photo === 'string' && /^data:image\/(jpeg|png|webp);base64,/.test(r.photo)) out.photo = r.photo;
     return out;
   }
   function normUtensil(u) {
@@ -401,7 +402,7 @@
     if (!dayHasAny(t) && !dayHasAny(m)) html += '<a class="btn block" href="#menu">Planificar el menú de la semana</a>';
     const ideas = state.recipes.slice().sort((a, b) => (a.lastCooked || '').localeCompare(b.lastCooked || '')).slice(0, 3);
     html += '<h2 class="serif">Hace tiempo que no haces</h2>';
-    html += ideas.map((r) => `<a class="card recipe-item" href="#receta/${esc(r.id)}"><p class="title">${esc(r.name)}</p><div class="muted small">Última vez: ${fmtAgo(r.lastCooked)}</div></a>`).join('');
+    html += recipeCardsHtml(ideas, true);
     if (state.log.length) html += `<a class="card recipe-item" href="#estadisticas"><p class="title">📊 Tus estadísticas</p><div class="muted small">${plural(state.log.length, 'comida registrada', 'comidas registradas')}. Toca para verlas.</div></a>`;
     return html;
   }
@@ -433,8 +434,12 @@
     });
   }
   function stars(n) { return n ? `<span class="stars" aria-label="${n} de 5">${'★'.repeat(n)}${'☆'.repeat(5 - n)}</span>` : ''; }
-  function recipeCardsHtml(list) {
-    return list.map((r) => `<a class="card recipe-item" href="#receta/${esc(r.id)}"><p class="title">${esc(r.name)}</p><div class="muted small">${[r.time, plural(r.servings, 'ración', 'raciones')].filter(Boolean).map(esc).join(' · ')}</div><div class="chips">${r.equipment.slice(0, 1).map((e) => `<span class="chip green static">${esc(e)}</span>`).join('')}${r.tags.slice(0, 2).map((t) => `<span class="chip static">${esc(t)}</span>`).join('')}</div><div class="row spread small"><span>${stars(r.rating)}</span><span class="muted">Última vez: ${fmtAgo(r.lastCooked)}</span></div></a>`).join('');
+  function recipeCardsHtml(list, compact) {
+    return list.map((r) => {
+      const meta = [r.time, plural(r.servings, 'ración', 'raciones')].filter(Boolean).map(esc).join(' · ');
+      const foot = (!compact && r.rating ? `<span>${stars(r.rating)}</span>` : '') + `<span class="muted">Última vez: ${fmtAgo(r.lastCooked)}</span>`;
+      return `<a class="card recipe-item ${r.photo ? 'has-photo' : ''}" href="#receta/${esc(r.id)}">${r.photo ? `<img class="thumb" src="${r.photo}" alt="" loading="lazy">` : ''}<div class="grow"><p class="title">${esc(r.name)}</p><div class="muted small meta">${meta}</div><div class="row spread small foot">${foot}</div></div></a>`;
+    }).join('');
   }
   function recipeAreaHtml() {
     if (!state.recipes.length) return emptyState('📖', 'Aún no tienes recetas guardadas.', '<a class="btn" href="#editar/nuevo">Crear una receta</a>');
@@ -497,6 +502,7 @@
     const serv = currentServings(r), factor = serv / r.servings;
     const meta = [r.time && `⏱ ${esc(r.time)}`, r.source && `Origen: ${esc(r.source)}`].filter(Boolean).join(' · ');
     return `
+      ${r.photo ? `<img class="hero" src="${r.photo}" alt="Foto de ${esc(r.name)}">` : ''}
       <div class="chips scroll">${r.equipment.map((e) => `<span class="chip green static">${esc(e)}</span>`).join('')}${r.tags.map((t) => `<span class="chip static">${esc(t)}</span>`).join('')}</div>
       ${meta ? `<p class="muted">${meta}</p>` : ''}
       <div class="row wrap"><button class="btn grow" data-act="startCook" data-id="${esc(r.id)}">▶ Cocinar paso a paso</button></div>
@@ -528,7 +534,7 @@
       category: r ? (r.category || '') : '', tags: r ? r.tags.join(', ') : '', equipment: r ? r.equipment.join(', ') : '',
       ingredients: r ? r.ingredients.map(ingToLine).join('\n') : '',
       steps: r ? r.steps.map((s) => ({ text: s.text, mode: (s.tm && s.tm.mode) || '', time: (s.tm && s.tm.time) || '', temp: (s.tm && s.tm.temp) || '', speed: (s.tm && s.tm.speed) || '', reverse: !!(s.tm && s.tm.reverse), timerMin: s.timer ? Math.round(s.timer.seconds / 60) : '', hint: s.hint || '' })) : [{ text: '', mode: '', time: '', temp: '', speed: '', reverse: false, timerMin: '', hint: '' }],
-      notes: r ? r.notes : ''
+      notes: r ? r.notes : '', photo: r ? (r.photo || '') : ''
     };
   }
   function syncDraft() {
@@ -545,7 +551,10 @@
     if (!ui.draft || ui.draft.id !== (existing ? existing.id : null) || ui.draft._arg !== arg) { ui.draft = recipeToDraft(existing); ui.draft._arg = arg; }
     const d = ui.draft;
     const F = (k, label, extra) => `<label for="f-${k}">${label}</label><input type="text" id="f-${k}" data-f="${k}" value="${esc(d[k])}" ${extra || ''}>`;
+    const photoBlock = `<div class="photo-edit">${d.photo ? `<img src="${d.photo}" alt="Foto de la receta">` : '<div class="photo-ph">Sin foto</div>'}
+        <div class="row wrap"><label class="btn secondary small" style="margin:0">${d.photo ? 'Cambiar foto' : 'Añadir foto (opcional)'}<input type="file" accept="image/*" data-change="photo" hidden></label>${d.photo ? '<button class="btn ghost small" data-act="removePhoto">Quitar</button>' : ''}</div></div>`;
     return `
+      ${photoBlock}
       ${F('name', 'Nombre')}
       <div class="grid2"><div><label for="f-servings">Raciones</label><input type="number" id="f-servings" min="1" data-f="servings" value="${esc(d.servings)}"></div><div>${F('time', 'Tiempo total', 'placeholder="p. ej. 45 min"')}</div></div>
       ${F('source', 'Origen', 'placeholder="Propia, de quién, enlace…"')}
@@ -573,7 +582,24 @@
       tags: splitList(d.tags), equipment: splitList(d.equipment),
       ingredients: String(d.ingredients || '').split('\n').map((l) => parseIng(l)).filter(Boolean),
       steps: d.steps.map((s) => ({ text: s.text, tm: { mode: s.mode, time: s.time, temp: s.temp, speed: s.speed, reverse: s.reverse }, timer: s.timerMin ? Number(s.timerMin) * 60 : null, hint: s.hint })),
-      notes: d.notes, rating: base ? base.rating : 0, lastCooked: base ? base.lastCooked : null, createdAt: base ? base.createdAt : undefined
+      notes: d.notes, photo: d.photo, rating: base ? base.rating : 0, lastCooked: base ? base.lastCooked : null, createdAt: base ? base.createdAt : undefined
+    });
+  }
+
+  /* Foto de receta: se reduce a ≈900 px y JPEG para que ocupe poco en el móvil */
+  function readPhoto(file) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file), img = new Image();
+      img.onload = () => {
+        try {
+          const max = 900, k = Math.min(1, max / Math.max(img.width, img.height));
+          const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+          c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+          URL.revokeObjectURL(url); resolve(c.toDataURL('image/jpeg', 0.72));
+        } catch (e) { reject(e); }
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('imagen no válida')); };
+      img.src = url;
     });
   }
 
@@ -1063,6 +1089,7 @@ Utensilios: ${ut || 'sin apuntar'}.`;
     confirmNo() { const f = ui.confirm; ui.confirm = null; closeSheet(); if (f) f(false); },
     closeSheet() { closeSheet(); },
     /* editor */
+    removePhoto() { syncDraft(); ui.draft.photo = ''; render(); },
     stepAdd() { syncDraft(); ui.draft.steps.push({ text: '', mode: '', time: '', temp: '', speed: '', reverse: false, timerMin: '', hint: '' }); render(); },
     stepDel(el) { syncDraft(); ui.draft.steps.splice(Number(el.dataset.i), 1); if (!ui.draft.steps.length) ui.draft.steps.push({ text: '', mode: '', time: '', temp: '', speed: '', reverse: false, timerMin: '', hint: '' }); render(); },
     stepUp(el) { syncDraft(); const i = Number(el.dataset.i), a = ui.draft.steps; [a[i - 1], a[i]] = [a[i], a[i - 1]]; render(); },
@@ -1199,6 +1226,12 @@ Utensilios: ${ut || 'sin apuntar'}.`;
     else if (k === 'pickerSearch' && ui.picker) { ui.picker.q = e.target.value; const l = $('#pickList'); if (l) l.innerHTML = pickerHtml(); }
   });
   document.addEventListener('change', (e) => {
+    if (e.target.dataset && e.target.dataset.change === 'photo') {
+      const f = e.target.files && e.target.files[0]; if (!f || !ui.draft) return;
+      syncDraft();
+      readPhoto(f).then((d) => { ui.draft.photo = d; render(); }).catch(() => toast('No he podido leer esa foto'));
+      return;
+    }
     if (e.target.dataset && e.target.dataset.change === 'breakfast') { state.settings.showBreakfast = e.target.checked; save(); }
     if (e.target.dataset && e.target.dataset.change === 'shopDone') { const sh = shopState(startOfWeek(addDays(new Date(), ui.weekOffset * 7))); if (e.target.checked) sh.done[e.target.dataset.k] = true; else delete sh.done[e.target.dataset.k]; save(); render(); }
   });
