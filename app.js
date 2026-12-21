@@ -323,7 +323,11 @@
     const view = $('#view');
     if (render.last != null) scrollMemo[render.last] = window.scrollY;
     let title = '¿Qué comemos hoy?', html = '', tab = name, back = false;
-    if (name === 'recetas') { title = 'Recetas'; html = viewRecipes(); }
+    if (name === 'recetas') {
+      if (arg !== 'lista') resetRecipeFilters();
+      title = arg === 'lista' ? (ui.cat === 'all' ? 'Todas las recetas' : ui.cat || 'Resultados') : 'Recetas';
+      back = arg === 'lista'; html = viewRecipes();
+    }
     else if (name === 'receta') {
       const r = getRecipe(arg);
       tab = 'recetas'; back = true;
@@ -419,7 +423,8 @@
     if (/crema|sopa|ensalada|arroz|pasta|lenteja|garbanzo|noodle|fideo|verdura|tortilla|revuelto|risotto|macarron|espagueti|puchero|potaje/.test(t)) return 'Primeros';
     return 'Otros';
   }
-  const hasRecipeFilters = () => !!(ui.cat || ui.q.trim() || ui.tag || ui.equip || ui.fav || ui.never);
+  const hasRecipeFilters = () => currentRoute().name === 'recetas' && currentRoute().arg === 'lista';
+  const resetRecipeFilters = () => { ui.cat = ''; ui.q = ''; ui.tag = ''; ui.equip = ''; ui.fav = false; ui.never = false; };
   function filteredRecipes() {
     const words = norm(ui.q).split(/\s+/).filter(Boolean);
     return sortedRecipes().filter((r) => {
@@ -1064,8 +1069,8 @@ Utensilios: ${ut || 'sin apuntar'}.`;
       if (nav.i > 0) { history.back(); return; }
       go(name === 'estadisticas' || name === 'guia' ? '#cocina' : name === 'editar' && arg !== 'nuevo' ? `#receta/${arg}` : name === 'receta' && ui.originTab ? '#' + ui.originTab : '#recetas');
     },
-    pickCat(el) { ui.cat = el.dataset.v; ui.tag = ''; ui.equip = ''; ui.fav = false; ui.never = false; render(); },
-    catClear() { ui.cat = ''; ui.q = ''; ui.tag = ''; ui.equip = ''; ui.fav = false; ui.never = false; render(); },
+    pickCat(el) { ui.cat = el.dataset.v; ui.tag = ''; ui.equip = ''; ui.fav = false; ui.never = false; go('#recetas/lista'); },
+    catClear() { if (nav.i > 0) history.back(); else go('#recetas'); },
     toggleFav() { ui.fav = !ui.fav; render(); },
     toggleNever() { ui.never = !ui.never; render(); },
     filterTag(el) { ui.tag = ui.tag === el.dataset.v ? '' : el.dataset.v; render(); },
@@ -1222,7 +1227,15 @@ Utensilios: ${ut || 'sin apuntar'}.`;
   });
   document.addEventListener('input', (e) => {
     const k = e.target.dataset && e.target.dataset.input;
-    if (k === 'search') { ui.q = e.target.value; const l = $('#recipeArea'); if (l) l.innerHTML = recipeAreaHtml(); }
+    if (k === 'search') {
+      ui.q = e.target.value;
+      if (ui.q.trim() && currentRoute().name === 'recetas' && currentRoute().arg !== 'lista') {
+        try { history.pushState({ i: nav.i + 1 }, '', '#recetas/lista'); nav.i += 1; render.last = location.hash; } catch (err) { /* nada */ }
+        const t = $('#pageTitle'); if (t) t.textContent = 'Resultados';
+        const b = $('#backBtn'); if (b) b.hidden = false;
+      }
+      const l = $('#recipeArea'); if (l) l.innerHTML = recipeAreaHtml();
+    }
     else if (k === 'pickerSearch' && ui.picker) { ui.picker.q = e.target.value; const l = $('#pickList'); if (l) l.innerHTML = pickerHtml(); }
   });
   document.addEventListener('change', (e) => {
