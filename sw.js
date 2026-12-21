@@ -1,5 +1,5 @@
 /* Service worker: la app funciona sin conexión y se actualiza en segundo plano. */
-const CACHE = 'qch-v14';
+const CACHE = 'qch-v15';
 const SHELL = [
   './',
   './index.html',

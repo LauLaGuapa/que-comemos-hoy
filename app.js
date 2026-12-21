@@ -419,7 +419,7 @@
     if (/postre|helado|tarta|gelato|flan|bizcocho|galleta|natilla|mousse|repostería|reposteria/.test(t)) return 'Postres y helados';
     if (/salsa|bolonesa|sofrito|\bcaldo\b|vinagreta/.test(t)) return 'Salsas y bases';
     if (/hummus|entrante|croqueta|guacamole|pate|tosta|aperitivo|tapa\b/.test(t)) return 'Entrantes';
-    if (/cerdo|pollo|ternera|carne|pulled|merluza|salmon|bacalao|pescado|hamburguesa|cordero|lomo|costilla|albondiga|pavo|dorada|lubina/.test(t) && !/arroz|pasta|noodle|fideo|crema|sopa/.test(t)) return 'Segundos';
+    if (/cerdo|pollo|ternera|carne|pulled|merluza|salmon|bacalao|pescado|hamburguesa|cordero|lomo|costilla|albondiga|pavo|dorada|lubina|calamar|langostino|gamba|marisco|bacon|gratinad|guisad/.test(t) && !/arroz|pasta|noodle|fideo|crema|sopa/.test(t)) return 'Segundos';
     if (/crema|sopa|ensalada|arroz|pasta|lenteja|garbanzo|noodle|fideo|verdura|tortilla|revuelto|risotto|macarron|espagueti|puchero|potaje/.test(t)) return 'Primeros';
     return 'Otros';
   }
