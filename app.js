@@ -904,7 +904,12 @@ Utensilios: ${ut || 'sin apuntar'}.`;
     for (const l of log) if (!state.log.some((x) => x.id === l.id)) state.log.push(l);
     if (obj.settings && typeof obj.settings.showBreakfast === 'boolean') state.settings.showBreakfast = obj.settings.showBreakfast;
     if (obj.settings && Array.isArray(obj.settings.pantry)) state.settings.pantry = Array.from(new Set(state.settings.pantry.concat(obj.settings.pantry.map(String))));
-    if (obj.shopping && typeof obj.shopping === 'object') for (const [wk, v] of Object.entries(obj.shopping)) if (DATE_RE.test(wk) && !state.shopping[wk] && v && typeof v === 'object') state.shopping[wk] = v;
+    if (obj.shopping && typeof obj.shopping === 'object') for (const [wk, v] of Object.entries(obj.shopping)) {
+      if (!DATE_RE.test(wk) || !v || typeof v !== 'object') continue;
+      if (!state.shopping[wk]) { state.shopping[wk] = v; continue; }
+      const cur = state.shopping[wk]; cur.extra = cur.extra || [];
+      for (const x of (Array.isArray(v.extra) ? v.extra : [])) if (x && x.name && !cur.extra.some((y) => y.id === x.id || String(y.name).toLowerCase() === String(x.name).toLowerCase())) cur.extra.push({ id: x.id ? String(x.id) : uid('x'), name: String(x.name) });
+    }
     save(); closeSheet(); render();
     toast(`Importado: ${[recipes.length && plural(recipes.length, 'receta', 'recetas'), utensils.length && plural(utensils.length, 'utensilio', 'utensilios'), Object.keys(menu).length && plural(Object.keys(menu).length, 'día de menú', 'días de menú')].filter(Boolean).join(', ') || 'sin cambios'}`);
   }
